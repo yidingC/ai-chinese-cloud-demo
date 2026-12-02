@@ -430,6 +430,19 @@ export interface GradePolicy {
   updatedAt: string;
 }
 
+export interface TaskSection {
+  id: string;
+  title: string;
+  items: InteractionItem[];
+  notes?: string[];
+}
+
+export interface TaskAssignment {
+  contentId: string;
+  dueDate: string;
+  sections?: TaskSection[];
+}
+
 export interface GradeAssessment {
   id: string;
   schoolId: string;
@@ -441,7 +454,8 @@ export interface GradeAssessment {
   teacherId: string;
   createdBy: string;
   createdAt: string;
-  status: "published" | "archived";
+  status: "draft" | "published" | "archived";
+  assignment?: TaskAssignment;
   /** 创建时锁定的班级成员，后续成员变化不回写。 */
   rosterStudentIds: string[];
 }
@@ -724,7 +738,8 @@ export interface PlatformStoreApi {
   setMaterialStatus(input: { materialId: string; status: "published" | "unpublished"; actorId?: string; reason?: string }): StoreResult<Material>;
   trackDownload(materialId: string): StoreResult<Material>;
   recordAttempt(input: { setId: string; studentId: string; sessionId?: string | null; phase: Phase; answers: Record<string, unknown>; score: number | null; timeSpentSeconds: number; wrongItemIds?: string[]; pollAnswers?: Record<string, string> }): StoreResult<InteractionAttempt>;
-  createAssessment(input: { classId: string; title: string; category: AssessmentCategory; maxScore?: number; assessedAt: string; actorId?: string }): StoreResult<GradeAssessment>;
+  createAssessment(input: { classId: string; title: string; category: AssessmentCategory; maxScore?: number; assessedAt: string; actorId?: string; assignment?: GradeAssessment["assignment"] }): StoreResult<GradeAssessment>;
+  saveTeacherTask(input: { assessmentId?: string; classId: string; title: string; category: AssessmentCategory; assignment: TaskAssignment; publish: boolean }): StoreResult<GradeAssessment>;
   saveAssessmentScores(input: { assessmentId: string; entries: Array<{ studentId: string; score?: number | null; status: AssessmentScoreStatus }>; actorId?: string }): StoreResult<AssessmentScore[]>;
   archiveAssessment(input: { assessmentId: string; actorId?: string; reason?: string }): StoreResult<GradeAssessment>;
   saveGradePolicy(input: { effectiveFrom: string; weights: Record<GradeCategory, number>; schoolId?: string | null; actorId?: string }): StoreResult<GradePolicy>;

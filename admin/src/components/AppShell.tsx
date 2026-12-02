@@ -9,6 +9,7 @@ import {
   CalendarDays,
   CalendarOff,
   ChevronLeft,
+  ClipboardCheck,
   ClipboardList,
   Eye,
   EyeOff,
@@ -36,6 +37,7 @@ const navIcons = {
   dashboard: Home,
   booking: Sparkles,
   schedule: CalendarDays,
+  tasks: ClipboardCheck,
   results: BarChart3,
   grades: GraduationCap,
   materials: LibraryBig,
@@ -70,6 +72,7 @@ function navItems(role: Role, t: (key: string) => string): SidebarNavItem[] {
     return [
       { to: "/teacher", end: true, key: "dashboard", label: t("nav.dashboard"), group: "dashboard" },
       { to: "/teacher/schedule", key: "schedule", label: t("nav.schedule"), group: "schedule" },
+      { to: "/teacher/tasks", key: "tasks", label: t("nav.tasks"), group: "schedule" },
       { to: "/teacher/results", key: "results", label: t("nav.results"), group: "results" },
       { to: "/teacher/grades", key: "grades", label: t("nav.studentGrades"), group: "results" },
       { to: "/teacher/materials", key: "materials", label: t("nav.materials"), group: "library" },

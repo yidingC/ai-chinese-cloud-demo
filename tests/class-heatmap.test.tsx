@@ -27,10 +27,12 @@ describe("class performance answer heatmap", () => {
 
     expect(await screen.findByRole("heading", { name: "课程结果" })).toBeInTheDocument();
     expect(await screen.findByRole("heading", { name: "答题热力图" })).toBeInTheDocument();
-    expect(screen.getByText("本课互动均分")).toBeInTheDocument();
-    expect(screen.getByText("77.4")).toBeInTheDocument();
+    expect(screen.getByText("平均内容完成度")).toBeInTheDocument();
+    expect(screen.getByText("总学习时长")).toBeInTheDocument();
 
     const table = await screen.findByRole("table", { name: "课堂表现答题矩阵" });
+    expect(within(table).getByText("平均正确率")).toBeInTheDocument();
+    expect(within(table).getAllByText(/^\d+%$/).length).toBeGreaterThan(0);
     expect(table.querySelectorAll(".performance-cell").length).toBeGreaterThan(0);
     expect(
       table.querySelectorAll(

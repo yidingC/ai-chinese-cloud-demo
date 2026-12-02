@@ -32,6 +32,7 @@ describe("grade pages and role routes", () => {
     expect(Array.from(sidebar.querySelectorAll("a > span")).map((node) => node.textContent)).toEqual([
       "首页",
       "我的课表",
+      "任务布置",
       "课程结果",
       "学生成绩",
       "材料库",

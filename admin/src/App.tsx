@@ -22,6 +22,7 @@ import { TeacherMaterials } from "./pages/teacher/TeacherMaterials";
 import { TeacherInteractions } from "./pages/teacher/TeacherInteractions";
 import { AcademicResults, OperatorResults, TeacherResults } from "./pages/teacher/TeacherResults";
 import { AcademicGrades, OperatorGrades, TeacherGrades } from "./pages/teacher/TeacherGrades";
+import { TeacherTaskDetail, TeacherTasks } from "./pages/teacher/TeacherTasks";
 import { OperatorDashboard } from "./pages/operator/OperatorDashboard";
 import { CourseCatalog } from "./pages/operator/CourseCatalog";
 import { OperatorScheduling } from "./pages/operator/OperatorScheduling";
@@ -86,6 +87,8 @@ export default function App() {
             <Route path="live/:sessionId" element={<TeacherLiveClass />} />
             <Route path="live-preview/:sessionId" element={<TeacherLiveClassPreview />} />
             <Route path="schedule" element={<TeacherSchedule />} />
+            <Route path="tasks" element={<TeacherTasks />} />
+            <Route path="tasks/:taskId" element={<TeacherTaskDetail />} />
             <Route path="session/:sessionId" element={<SessionRosterRedirect />} />
             <Route path="session/:sessionId/design" element={<TeacherSessionDesign />} />
             <Route path="interactions" element={<TeacherInteractions />} />

@@ -549,6 +549,30 @@
       classGroup.schoolId = classGroup.schoolId || "school-sacred-heart";
       merged.sessions.push({ ...clone(seededEightB), classId: classGroup.id });
     }
+    const eightBSession = merged.sessions.find((item) => item.id === seededEightB?.id);
+    const eightBHistory = seeded.sessions.filter((item) => item.id.startsWith("session-8b-history-"));
+    const eightBSessionsAdded = new Set();
+    function shiftEightBDate(value, referenceAt, actualAt) {
+      const date = new Date(value);
+      const reference = new Date(referenceAt);
+      const actual = new Date(actualAt);
+      const calendarDay = (day) => Date.UTC(day.getFullYear(), day.getMonth(), day.getDate());
+      const days = (calendarDay(actual) - calendarDay(reference)) / 86400000;
+      date.setDate(date.getDate() + days);
+      return date.toISOString();
+    }
+    if (eightBSession && Number.isFinite(Date.parse(eightBSession.startAt))) {
+      eightBHistory.forEach((session) => {
+        if (merged.sessions.some((item) => item.id === session.id)) return;
+        if (!merged.lessons.some((item) => item.id === session.lessonId)) return;
+        const historySession = { ...session, classId: eightBSession.classId, className: eightBSession.className };
+        ["startAt", "endAt", "bookingCloseAt", "cancelCloseAt"].forEach((field) => {
+          historySession[field] = shiftEightBDate(session[field], seededEightB.startAt, eightBSession.startAt);
+        });
+        merged.sessions.push(historySession);
+        eightBSessionsAdded.add(session.id);
+      });
+    }
     merged.classes.forEach((classGroup) => {
       if (!classGroup.schoolId || !merged.schools.some((school) => school.id === classGroup.schoolId)) {
         classGroup.schoolId = migratedSchoolIdForClass(classGroup.name);
@@ -583,12 +607,18 @@
         ensureEnrollment(classGroup.id, profile.userId, "profile", profile.joinedAt);
       }
     });
-    (seeded.bookings || []).filter((booking) => booking.sessionId === "session-8b-past").forEach((booking) => {
+    (seeded.bookings || []).filter((booking) =>
+      booking.sessionId === "session-8b-past" || eightBSessionsAdded.has(booking.sessionId)
+    ).forEach((booking) => {
       if (merged.bookings.some((item) => item.id === booking.id)) return;
       const session = merged.sessions.find((item) => item.id === booking.sessionId);
       if (!session || !merged.users.some((item) => item.id === booking.studentId)) return;
-      merged.bookings.push(clone(booking));
-      ensureEnrollment(session.classId, booking.studentId, "booking", booking.createdAt);
+      const seededBooking = clone(booking);
+      if (eightBSessionsAdded.has(booking.sessionId)) {
+        seededBooking.createdAt = shiftEightBDate(booking.createdAt, seededEightB.startAt, eightBSession.startAt);
+      }
+      merged.bookings.push(seededBooking);
+      ensureEnrollment(session.classId, booking.studentId, "booking", seededBooking.createdAt);
     });
     (seeded.assessments || []).filter((assessment) => assessment.id.startsWith("assessment-") && assessment.id.includes("-8b-")).forEach((assessment) => {
       if (merged.assessments.some((item) => item.id === assessment.id)) return;
@@ -3391,7 +3421,7 @@
     }, "class-enrollments");
   }
 
-  function createAssessment({ classId, title, category, maxScore = 100, assessedAt, actorId }) {
+  function createAssessment({ classId, title, category, maxScore = 100, assessedAt, actorId, assignment }) {
     return save((draft) => {
       const classGroup = draft.classes.find((item) => item.id === classId);
       const assessmentTitle = String(title || "").trim();
@@ -3416,10 +3446,17 @@
         createdBy: actorId || draft.currentUserId,
         createdAt: nowIso(),
         status: "published",
+        ...(assignment && { assignment: clone(assignment) }),
         rosterStudentIds
       };
       draft.assessments.push(assessment);
-      rosterStudentIds.forEach((studentId) => {
+      initializeAssessmentScores(draft, assessment, actorId || draft.currentUserId);
+      return result(true, assessment);
+    }, "assessment");
+  }
+
+  function initializeAssessmentScores(draft, assessment, actorId) {
+      assessment.rosterStudentIds.forEach((studentId) => {
         draft.assessmentScores.push({
           id: makeId("assessment-score"),
           assessmentId: assessment.id,
@@ -3428,16 +3465,60 @@
           normalizedScore: null,
           status: "pending",
           updatedAt: nowIso(),
-          updatedBy: actorId || draft.currentUserId
+          updatedBy: actorId
         });
       });
       addAudit(draft, {
-        actorId: actorId || draft.currentUserId,
+        actorId,
         action: "create_assessment",
         targetType: "assessment",
         targetId: assessment.id,
-        summary: `发布“${assessment.title}”并生成 ${rosterStudentIds.length} 人成绩名单`
+        summary: `发布“${assessment.title}”并生成 ${assessment.rosterStudentIds.length} 人成绩名单`
       });
+  }
+
+  function saveTeacherTask({ assessmentId, classId, title, category, assignment, publish }) {
+    return save((draft) => {
+      const actor = getUser(draft, draft.currentUserId);
+      const group = draft.classes.find((item) => item.id === classId);
+      const existing = assessmentId && draft.assessments.find((item) => item.id === assessmentId);
+      if (actor?.role !== "teacher" || !group || group.teacherId !== actor.id || group.status !== "active") {
+        return result(false, null, "请选择自己负责的有效班级", "FORBIDDEN");
+      }
+      if (assessmentId && (!existing || existing.teacherId !== actor.id || existing.status !== "draft")) {
+        return result(false, null, "只能修改自己的任务草稿", "FORBIDDEN");
+      }
+      const taskTitle = String(title || "").trim();
+      const dueDate = assignment?.dueDate ?? "";
+      const parsedDate = new Date(`${dueDate}T00:00:00Z`);
+      if (!taskTitle || !["homework", "exam"].includes(category) || !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)
+        || !Number.isFinite(+parsedDate) || parsedDate.toISOString().slice(0, 10) !== dueDate) {
+        return result(false, null, "请填写任务名称、类型和有效截止日期", "INVALID_TASK");
+      }
+      const sections = assignment.sections ?? [];
+      const rosterStudentIds = publish ? [...new Set(activeClassStudents(draft, classId))] : [];
+      if (publish && (!rosterStudentIds.length || !sections.some((section) => section.items.length))) {
+        return result(false, null, "发布前请选择有学生的班级并添加题目", "INCOMPLETE_TASK");
+      }
+      const now = nowIso();
+      const assessment = {
+        id: existing ? existing.id : makeId("assessment"),
+        schoolId: group.schoolId,
+        classId,
+        title: taskTitle,
+        category,
+        maxScore: 100,
+        assessedAt: now,
+        teacherId: actor.id,
+        createdAt: existing ? existing.createdAt : now,
+        createdBy: actor.id,
+        status: publish ? "published" : "draft",
+        assignment: clone(assignment),
+        rosterStudentIds
+      };
+      if (existing) Object.assign(existing, assessment);
+      else draft.assessments.push(assessment);
+      if (publish) initializeAssessmentScores(draft, assessment, actor.id);
       return result(true, assessment);
     }, "assessment");
   }
@@ -3786,6 +3867,7 @@
     setMaterialStatus,
     trackDownload,
     createAssessment,
+    saveTeacherTask,
     saveAssessmentScores,
     archiveAssessment,
     saveGradePolicy,

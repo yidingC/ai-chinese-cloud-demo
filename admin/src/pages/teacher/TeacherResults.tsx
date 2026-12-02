@@ -1,18 +1,18 @@
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { CalendarClock, ChevronLeft, ChevronRight, Clock3, GraduationCap, MapPin, Search, TrendingUp, UserRound, UsersRound } from "lucide-react";
+import { CalendarClock, ChevronLeft, ChevronRight, Clock3, GraduationCap, MapPin, Search, Timer, TrendingUp, UserRound, UsersRound } from "lucide-react";
 import { usePlatformStore } from "../../store/usePlatformStore";
 import { currentUser, getTeacherSessions, getUser, sessionRuntimeStatus } from "../../lib/domain";
 import { getAcademicSchoolId, workspaceState } from "../../lib/academicScope";
-import { buildClassAnalytics, buildClassScopeAnalytics, buildLearningSummary, buildPerformanceMatrix, type ClassAnalytics, type ClassContentRow, type ClassContentStudent, type PerformanceColumn, type PerformanceMatrix, type PerformanceRow } from "../../lib/classAnalytics";
+import { answerAccuracy, buildClassAnalytics, buildClassScopeAnalytics, buildLearningSummary, buildPerformanceMatrix, buildSessionPerformanceMatrix, type ClassAnalytics, type ClassContentRow, type ClassContentStudent, type PerformanceColumn, type PerformanceMatrix, type PerformanceRow } from "../../lib/classAnalytics";
 import { formatDateTime, formatMonthDay, formatRange } from "../../lib/format";
 import { scoreTone } from "../../lib/gradeAnalytics";
 import { GradeAnalysisCards } from "../../components/GradeAnalyticsPanels";
 import { Avatar, Badge, Card, EmptyState, Modal, PageHeader, ProgressBar, Select, StatCard, TextInput } from "../../components/ui";
 import { PmNote } from "../../components/PmNote";
 import { OperatorSchoolSelect, SchoolScopeLabel, useOperatorSchoolScope } from "../../components/OperatorSchoolScope";
-import type { ClassSession, Phase, PlatformState } from "../../domain/types";
+import type { AssessmentScoreStatus, ClassSession, GradeAssessment, Phase, PlatformState } from "../../domain/types";
 
 const statusMeta = {
   good: { labelKey: "results.legendGood", tone: "mint" as const },
@@ -136,21 +136,36 @@ function performanceMetricLabel(t: (key: string, options?: Record<string, unknow
 
 function PerformanceHeatmap({
   matrix,
+  accuracy,
   t,
   rowLabel,
+  phaseLabel,
   columnSubLabel,
   onColumnClick,
   onRowClick
 }: {
   matrix: PerformanceMatrix;
+  accuracy: boolean;
   t: (key: string, options?: Record<string, unknown>) => string;
   rowLabel: (row: PerformanceRow) => string;
+  phaseLabel: (phase: Phase) => string;
   columnSubLabel: (column: PerformanceColumn) => string;
   onColumnClick: (column: PerformanceColumn) => void;
   onRowClick: (row: PerformanceRow) => void;
 }) {
   const isSchool = matrix.scope === "school";
-  const showAverage = !isSchool && matrix.columns.length > 1;
+  const showAverage = !isSchool && (accuracy || matrix.columns.length > 1);
+  const phaseGroups: { phase: Phase; size: number }[] = [];
+  if (accuracy) {
+    matrix.columns.forEach(({ phase }) => {
+      if (!phase) return;
+      const previous = phaseGroups[phaseGroups.length - 1];
+      if (previous?.phase === phase) previous.size += 1;
+      else phaseGroups.push({ phase, size: 1 });
+    });
+  }
+  const grouped = phaseGroups.length > 0;
+  const formatValue = (value: number | null, percent: boolean) => value === null ? "—" : `${value}${percent ? "%" : ""}`;
   const columnText = (column: PerformanceColumn) =>
     isSchool && column.metric ? performanceMetricLabel(t, column.metric) : column.title;
 
@@ -162,10 +177,17 @@ function PerformanceHeatmap({
     <div className="performance-matrix-scroll">
       <table className="performance-matrix" aria-label={t("results.heatmapTableAria")}>
         <thead>
+          {grouped && (
+            <tr className="performance-phase-row">
+              <th scope="col" rowSpan={2} className="performance-matrix-name">{t("results.heatmapStudentCol")}</th>
+              {phaseGroups.map(({ phase, size }) => <th scope="colgroup" colSpan={size} key={phase}>{phaseLabel(phase)}</th>)}
+              <th scope="col" rowSpan={2} className="performance-matrix-average">{t("results.heatmapAverageAccuracy")}</th>
+            </tr>
+          )}
           <tr>
-            <th scope="col" className="performance-matrix-name">
+            {!grouped && <th scope="col" className="performance-matrix-name">
               {isSchool ? t("results.heatmapClassCol") : t("results.heatmapStudentCol")}
-            </th>
+            </th>}
             {matrix.columns.map((column) => (
               <th scope="col" key={column.id}>
                 {isSchool ? (
@@ -180,7 +202,7 @@ function PerformanceHeatmap({
                 )}
               </th>
             ))}
-            {showAverage && <th scope="col" className="performance-matrix-average">{t("results.heatmapAverageCol")}</th>}
+            {showAverage && !grouped && <th scope="col" className="performance-matrix-average">{t(accuracy ? "results.heatmapAverageAccuracy" : "results.heatmapAverageCol")}</th>}
           </tr>
         </thead>
         <tbody>
@@ -206,21 +228,22 @@ function PerformanceHeatmap({
               {matrix.columns.map((column) => {
                 const cell = row.cells[column.id];
                 const score = cell?.score ?? null;
+                const value = formatValue(score, accuracy || (isSchool && column.metric !== "averageScore"));
                 return (
                   <td key={column.id}>
                     <span
                       className={`performance-cell tone-${scoreTone(score)}`}
-                      title={`${rowLabel(row)} · ${columnText(column)} · ${score === null ? t("results.heatmapUnansweredShort") : score}`}
+                      title={`${rowLabel(row)} · ${columnText(column)} · ${score === null ? t("results.heatmapUnansweredShort") : value}`}
                     >
-                      {score === null ? "—" : `${score}${isSchool && column.metric !== "averageScore" ? "%" : ""}`}
+                      {value}
                     </span>
                   </td>
                 );
               })}
               {showAverage && (
                 <td className="performance-matrix-average">
-                  <strong>{row.average ?? "—"}</strong>
-                  <small>{t("results.heatmapAnsweredOf", { answered: row.answeredCount, total: matrix.columns.length })}</small>
+                  <strong>{formatValue(row.average, accuracy)}</strong>
+                  <small>{t(accuracy ? "results.heatmapRoundsAnswered" : "results.heatmapAnsweredOf", { answered: row.answeredCount, total: matrix.columns.length })}</small>
                 </td>
               )}
             </tr>
@@ -230,22 +253,142 @@ function PerformanceHeatmap({
           <tr>
             <th scope="row">{t("results.heatmapColumnAverage")}</th>
             {matrix.columns.map((column) => {
-              const values = matrix.rows
-                .map((row) => row.cells[column.id]?.score)
+              const cells = matrix.rows.map((row) => row.cells[column.id]).filter(Boolean);
+              const values = cells
+                .map((cell) => cell.score)
                 .filter((value): value is number => typeof value === "number");
-              const avg = values.length
+              const avg = accuracy ? answerAccuracy(cells) : values.length
                 ? Math.round((values.reduce((sum, value) => sum + value, 0) / values.length) * 10) / 10
                 : null;
               return (
                 <td key={column.id}>
-                  {avg === null ? "—" : `${avg}${isSchool && column.metric !== "averageScore" ? "%" : ""}`}
+                  {formatValue(avg, accuracy || (isSchool && column.metric !== "averageScore"))}
                 </td>
               );
             })}
-            {showAverage && <td />}
+            {showAverage && (
+              <td className="performance-matrix-average">
+                {accuracy && <strong>{formatValue(answerAccuracy(matrix.rows.flatMap((row) => Object.values(row.cells))), true)}</strong>}
+              </td>
+            )}
           </tr>
         </tfoot>
       </table>
+    </div>
+  );
+}
+
+function AssessmentResultsDetail({
+  state,
+  assessment,
+  school,
+  className
+}: {
+  state: PlatformState;
+  assessment: GradeAssessment;
+  school: string;
+  className: string;
+}) {
+  const { t } = useTranslation();
+  const homework = assessment.category === "homework";
+  const scoresByStudent = new Map(
+    state.assessmentScores.filter((score) => score.assessmentId === assessment.id)
+      .map((score) => [score.studentId, score])
+  );
+  const students = assessment.rosterStudentIds.map((studentId) => ({
+    id: studentId,
+    user: getUser(state, studentId),
+    result: scoresByStudent.get(studentId)
+  }));
+  const gradedScores = students.flatMap(({ result }) =>
+    result?.status === "graded" && result.score !== null ? [result.score] : []
+  );
+  const average = gradedScores.length
+    ? Math.round(gradedScores.reduce((sum, score) => sum + score, 0) / gradedScores.length * 10) / 10
+    : null;
+  const missing = students.filter(({ result }) => !result || result.status === "pending" || result.status === "absent").length;
+  const statusLabel: Record<AssessmentScoreStatus, string> = {
+    graded: t("results.assessmentGraded"),
+    pending: t("results.assessmentPending"),
+    absent: t(homework ? "results.assessmentMissingHomework" : "results.assessmentMissingExam"),
+    excused: t("results.assessmentExcused")
+  };
+
+  return (
+    <div className="analytics-detail">
+      <Card className="analytics-session-head">
+        <div>
+          <h2>{assessment.title}</h2>
+          <div className="session-meta">
+            <span className={`nav-session-type is-${assessment.category}`}>
+              {t(homework ? "results.entryHomework" : "results.entryExam")}
+            </span>
+            {(school || className) && <span><GraduationCap size={15} />{[school, className].filter(Boolean).join(" · ")}</span>}
+            <span><CalendarClock size={15} />{formatDateTime(assessment.assessedAt, state.ui.timeZone, state.ui.language)}</span>
+            <span><UsersRound size={15} />{t("results.classSize", { count: students.length })}</span>
+          </div>
+        </div>
+      </Card>
+      <section className="stat-grid stat-grid-3 assessment-results-stats">
+        <StatCard
+          label={t("results.assessmentGraded")}
+          value={`${gradedScores.length}/${students.length}`}
+          icon={<UsersRound size={19} />}
+          tone="blue"
+          progress={students.length ? gradedScores.length / students.length * 100 : 0}
+        />
+        <StatCard
+          label={t("results.assessmentAverage")}
+          value={average ?? "—"}
+          detail={t("results.assessmentMaxScore", { score: assessment.maxScore })}
+          icon={<TrendingUp size={19} />}
+          tone={homework ? "orange" : "purple"}
+        />
+        <StatCard
+          label={t("results.assessmentWithoutGrade")}
+          value={missing}
+          icon={<Clock3 size={19} />}
+          tone={homework ? "orange" : "danger"}
+        />
+      </section>
+      <Card className="performance-matrix-card">
+        <div className="performance-matrix-head">
+          <h3>{t("results.assessmentStudentResults")}</h3>
+        </div>
+        {students.length ? (
+          <div className="performance-matrix-scroll">
+            <table className="performance-matrix assessment-results-table" aria-label={t("results.assessmentStudentResults")}>
+              <thead>
+                <tr>
+                  <th scope="col" className="performance-matrix-name">{t("results.heatmapStudentCol")}</th>
+                  <th scope="col">{t("results.assessmentStatus")}</th>
+                  <th scope="col">{t("results.assessmentScore")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {students.map(({ id, user, result }) => {
+                  const status = result?.status ?? "pending";
+                  const score = result?.status === "graded" ? result.score : null;
+                  return (
+                    <tr key={id}>
+                      <th scope="row">
+                        <span className="assessment-results-student">
+                          <Avatar label={user?.avatar ?? "?"} tone={score === null ? "neutral" : homework ? "orange" : "purple"} />
+                          <strong>{user?.name ?? t("results.heatmapStudentCol")}</strong>
+                        </span>
+                      </th>
+                      <td><Badge tone={status === "graded" ? "mint" : status === "absent" ? "danger" : "neutral"}>{statusLabel[status]}</Badge></td>
+                      <td><strong>{score ?? "—"}</strong></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <EmptyState title={t("results.noStudentsTitle")} description={t("results.noStudentsDesc")} />
+        )}
+      </Card>
     </div>
   );
 }
@@ -274,6 +417,7 @@ export function ResultsWorkspace({
   // 首页「最近课程结果」等入口可以带 ?sessionId= 直接切到对应课次。
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedSessionId = searchParams.get("sessionId") ?? "";
+  const requestedAssessmentId = variant === "teacher" ? searchParams.get("assessmentId") ?? "" : "";
   const [selectedClassId, setSelectedClassId] = useState(() =>
     sourceSessions.find((session) => session.id === requestedSessionId)?.classId
       ?? (oversight ? SCHOOL_AGGREGATE_SCOPE : "")
@@ -283,6 +427,10 @@ export function ResultsWorkspace({
   );
   const [sessionQuery, setSessionQuery] = useState("");
   const [sessionTimeRange, setSessionTimeRange] = useState<"all" | "today" | "7d" | "30d">("all");
+  const [sessionSchoolId, setSessionSchoolId] = useState("");
+  const [selectedAssessmentId, setSelectedAssessmentId] = useState(requestedAssessmentId);
+  const [focusedAssessmentId, setFocusedAssessmentId] = useState("");
+  const focusedAssessmentRef = useRef<HTMLButtonElement>(null);
   const [view, setView] = useState<"class" | "students">("class");
   const [drilldown, setDrilldown] = useState<ClassContentRow | null>(null);
   const [studentDetail, setStudentDetail] = useState<StudentDetailRow | null>(null);
@@ -295,6 +443,17 @@ export function ResultsWorkspace({
         .sort((a, b) => new Date(b.startAt).getTime() - new Date(a.startAt).getTime()),
     [sourceSessions]
   );
+
+  const teacherAssessments = useMemo(() => {
+    if (variant !== "teacher") return [];
+    return state.assessments.filter((item) => item.teacherId === teacherId && item.status === "published");
+  }, [state.assessments, teacherId, variant]);
+
+  const teacherSchoolOptions = useMemo(() => {
+    if (variant !== "teacher") return [];
+    const schoolIds = new Set([...completedSessions, ...teacherAssessments].map((item) => item.schoolId));
+    return state.schools.filter((school) => schoolIds.has(school.id));
+  }, [completedSessions, state.schools, teacherAssessments, variant]);
 
   const classOptions = useMemo(() => {
     const seen = new Map<string, string>();
@@ -332,37 +491,79 @@ export function ResultsWorkspace({
     setSelectedSessionId(completedSessions[0].id);
   }, [classSessions, completedSessions, oversight, selectedSessionId]);
 
-  // 带上来的 sessionId 用完就清掉，避免地址栏残留影响后续切换。
+  // Consume result links once so filtering and manual selection can continue normally.
   useEffect(() => {
-    if (!searchParams.get("sessionId")) return;
+    if (!searchParams.has("sessionId") && !searchParams.has("assessmentId")) return;
+    if (requestedAssessmentId && teacherAssessments.some((item) => item.id === requestedAssessmentId)) {
+      setSelectedAssessmentId(requestedAssessmentId);
+      setFocusedAssessmentId(requestedAssessmentId);
+      setSessionQuery("");
+      setSessionTimeRange("all");
+      setSessionSchoolId("");
+    }
     const next = new URLSearchParams(searchParams);
     next.delete("sessionId");
+    next.delete("assessmentId");
     setSearchParams(next, { replace: true });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams]);
+  }, [requestedAssessmentId, searchParams, setSearchParams, teacherAssessments]);
 
-  const visibleSessions = useMemo(() => {
+  useEffect(() => {
+    const card = focusedAssessmentRef.current;
+    if (!focusedAssessmentId || !card) return;
+    const scrollTimer = window.setTimeout(() => {
+      const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      card.scrollIntoView?.({ behavior: reduceMotion ? "instant" : "smooth", block: "center" });
+      card.focus({ preventScroll: true });
+    }, 0);
+    const highlightTimer = window.setTimeout(() => setFocusedAssessmentId(""), 2400);
+    return () => {
+      window.clearTimeout(scrollTimer);
+      window.clearTimeout(highlightTimer);
+    };
+  }, [focusedAssessmentId]);
+
+  const minStartAt = useMemo(() => {
     const now = Date.now();
-    const keyword = sessionQuery.trim().toLowerCase();
     const startOfToday = new Date();
     startOfToday.setHours(0, 0, 0, 0);
-    const minStartAt =
+    return (
       sessionTimeRange === "today"
         ? startOfToday.getTime()
         : sessionTimeRange === "7d"
           ? now - 7 * 24 * 60 * 60 * 1000
           : sessionTimeRange === "30d"
             ? now - 30 * 24 * 60 * 60 * 1000
-            : Number.NEGATIVE_INFINITY;
+            : Number.NEGATIVE_INFINITY
+    );
+  }, [sessionTimeRange]);
+
+  const visibleSessions = useMemo(() => {
+    const keyword = sessionQuery.trim().toLowerCase();
     const scope = oversight ? classSessions : completedSessions;
     return scope.filter((item) => {
+      if (variant === "teacher" && sessionSchoolId && item.schoolId !== sessionSchoolId) return false;
       const startAt = new Date(item.startAt).getTime();
       const matchesTime = startAt >= minStartAt;
       const teacher = getUser(state, item.teacherId);
       const searchText = `${item.title} ${item.className} ${teacher?.name ?? ""} ${item.roomLabel} ${formatDateTime(item.startAt, state.ui.timeZone, state.ui.language)}`.toLowerCase();
       return matchesTime && (!keyword || searchText.includes(keyword));
     });
-  }, [classSessions, completedSessions, oversight, sessionQuery, sessionTimeRange, state.ui.language, state.ui.timeZone]);
+  }, [classSessions, completedSessions, minStartAt, oversight, sessionQuery, sessionSchoolId, state, variant]);
+
+  const visibleAssessments = useMemo(() => {
+    const keyword = sessionQuery.trim().toLowerCase();
+    return teacherAssessments.flatMap((item) => {
+      if (sessionSchoolId && item.schoolId !== sessionSchoolId) return [];
+      if (Date.parse(item.assessedAt) < minStartAt) return [];
+      const school = teacherSchoolOptions.find((option) => option.id === item.schoolId)?.name ?? "";
+      const rawClassName = state.classes.find((group) => group.id === item.classId)?.name ?? "";
+      const className = classNameWithoutSchool(state, rawClassName);
+      const searchText = `${item.title} ${school} ${className}`.toLowerCase();
+      return searchText.includes(keyword) ? [{ item, school, className }] : [];
+    }).sort((a, b) => Date.parse(b.item.assessedAt) - Date.parse(a.item.assessedAt));
+  }, [minStartAt, sessionQuery, sessionSchoolId, state, teacherAssessments, teacherSchoolOptions]);
+  const selectedAssessment = visibleAssessments.find(({ item }) => item.id === selectedAssessmentId)
+    ?? (visibleSessions.length === 0 ? visibleAssessments[0] : undefined);
 
   useEffect(() => {
     if (oversight) {
@@ -390,6 +591,7 @@ export function ResultsWorkspace({
     [classSessions, displaySession, isSessionAggregate]
   );
   const analytics = useMemo(() => buildClassScopeAnalytics(state, scopedSessions), [scopedSessions, state]);
+  const teacherAccuracy = variant === "teacher";
   const aggregateSession = useMemo<ClassSession | null>(() => {
     if (!isSessionAggregate || classSessions.length === 0) return null;
     const newest = classSessions[0];
@@ -425,8 +627,10 @@ export function ResultsWorkspace({
       ? "class" as const
       : "session" as const;
   const matrix = useMemo(
-    () => buildPerformanceMatrix(state, scopedSessions, matrixScope),
-    [matrixScope, scopedSessions, state]
+    () => teacherAccuracy && analytics
+      ? buildSessionPerformanceMatrix(analytics, true)
+      : buildPerformanceMatrix(state, scopedSessions, matrixScope),
+    [analytics, matrixScope, scopedSessions, state, teacherAccuracy]
   );
   const highlightStudentId = student ? currentUser(state).id : undefined;
   const visibleMatrix = useMemo(
@@ -508,20 +712,149 @@ export function ResultsWorkspace({
     </Card>
   ) : null;
 
-  if (!session || !analytics) {
+  function renderAssessmentEntry({ item, school, className }: (typeof visibleAssessments)[number]) {
+    const active = selectedAssessment?.item.id === item.id;
+    const focused = active && focusedAssessmentId === item.id;
+    return (
+      <button
+        key={`assessment-${item.id}`}
+        type="button"
+        ref={focused ? focusedAssessmentRef : undefined}
+        className={focused ? "active is-focused" : active ? "active" : ""}
+        aria-pressed={active}
+        onClick={() => setSelectedAssessmentId(item.id)}
+      >
+        <span className="nav-session-heading">
+          <span className="nav-session-date">
+            <span>{formatDateTime(item.assessedAt, state.ui.timeZone, state.ui.language)}</span>
+          </span>
+          <span className={`nav-session-type is-${item.category}`}>{t(item.category === "homework" ? "results.entryHomework" : "results.entryExam")}</span>
+        </span>
+        <strong>{item.title}</strong>
+        <small>{[school, className, t("results.rosterCount", { count: item.rosterStudentIds.length })].filter(Boolean).join(" · ")}</small>
+      </button>
+    );
+  }
+
+  const sessionNav = !oversight && <aside className="analytics-session-nav">
+          <div className="analytics-session-filters">
+            <div className="search-box">
+              <Search size={15} />
+              <TextInput
+                value={sessionQuery}
+                onChange={(event) => setSessionQuery(event.target.value)}
+                placeholder={oversight ? t("results.searchAcademic") : student ? t("results.searchStudent") : t("results.searchTeacher")}
+                aria-label={t("results.searchAria")}
+              />
+            </div>
+            <Select
+              value={sessionTimeRange}
+              onChange={(event) => setSessionTimeRange(event.target.value as "all" | "today" | "7d" | "30d")}
+              aria-label={t("results.timeFilterAria")}
+            >
+              <option value="all">{t("results.timeAll")}</option>
+              <option value="today">{t("results.timeToday")}</option>
+              <option value="7d">{t("results.time7d")}</option>
+              <option value="30d">{t("results.time30d")}</option>
+            </Select>
+            {variant === "teacher" && (
+              <Select
+                value={sessionSchoolId}
+                onChange={(event) => setSessionSchoolId(event.target.value)}
+                aria-label={t("results.schoolFilterAria")}
+                disabled={teacherSchoolOptions.length <= 1}
+              >
+                <option value="">{t("results.schoolFilterAll")}</option>
+                {teacherSchoolOptions.map((school) => <option key={school.id} value={school.id}>{school.name}</option>)}
+              </Select>
+            )}
+          </div>
+          <div className="analytics-session-list">
+            {visibleSessions.map((item) => {
+                const itemAnalytics = buildClassAnalytics(state, item);
+                const schoolName = teacherSchoolOptions.find((school) => school.id === item.schoolId)?.name;
+                const classLabel = schoolName ? classDisplayName(state, item) : item.className;
+                return (
+                  <button
+                    key={`session-${item.id}`}
+                    type="button"
+                    className={!selectedAssessment && item.id === displaySession?.id ? "active" : ""}
+                    aria-pressed={!selectedAssessment && item.id === displaySession?.id}
+                    onClick={() => {
+                      setSelectedAssessmentId("");
+                      setSelectedSessionId(item.id);
+                    }}
+                  >
+                    <span className="nav-session-heading">
+                      <span className="nav-session-date">
+                        <span>{formatDateTime(item.startAt, state.ui.timeZone, state.ui.language)}</span>
+                        <span className="nav-session-room">· {item.roomLabel}</span>
+                      </span>
+                      {variant === "teacher" && <span className="nav-session-type is-classroom">{t("results.entryClassroom")}</span>}
+                    </span>
+                    <strong>{item.title}</strong>
+                    <small>
+                      {variant === "teacher" && schoolName && `${schoolName} · `}
+                      {classLabel && `${classLabel} · `}
+                      {t("results.rosterCount", { count: itemAnalytics.rosterSize })}
+                      {!itemAnalytics.totalActions && ` · ${t("results.noRecord")}`}
+                    </small>
+                  </button>
+                );
+            })}
+            {visibleAssessments.map(renderAssessmentEntry)}
+            {visibleSessions.length === 0 && visibleAssessments.length === 0 && <p className="analytics-session-empty">{t("results.noMatch")}</p>}
+          </div>
+        </aside>;
+
+  const pageHeader = (
+    <PageHeader
+      eyebrow={oversight || student ? "Class performance" : "Class analytics"}
+      title={pageTitle}
+      description={pageDescription}
+      actions={pageActions}
+    />
+  );
+  const layoutClass = `analytics-layout ${oversight ? "is-stacked" : teacherAccuracy ? "is-teacher-results" : ""}`;
+  const assessmentDetail = selectedAssessment && <AssessmentResultsDetail
+    state={state}
+    assessment={selectedAssessment.item}
+    school={selectedAssessment.school}
+    className={selectedAssessment.className}
+  />;
+
+  if (!session || !analytics || assessmentDetail) {
+    const emptyState = <EmptyState
+      title={student ? t("results.emptyStudentTitle") : oversight ? t("results.emptyAcademicTitle") : t("results.emptyTeacherTitle")}
+      description={student ? t("results.emptyStudentDesc") : oversight ? t("results.emptyAcademicDesc") : t("results.emptyTeacherDesc")}
+    />;
     return (
       <>
-        <PageHeader eyebrow={oversight || student ? "Class performance" : "Class analytics"} title={pageTitle} description={pageDescription} actions={pageActions} />
+        {pageHeader}
         {resultsFilterBar}
-        <EmptyState
-          title={student ? t("results.emptyStudentTitle") : oversight ? t("results.emptyAcademicTitle") : t("results.emptyTeacherTitle")}
-          description={student ? t("results.emptyStudentDesc") : oversight ? t("results.emptyAcademicDesc") : t("results.emptyTeacherDesc")}
-        />
+        {teacherAssessments.length > 0 ? (
+          <div className={layoutClass}>
+            {sessionNav}
+            {assessmentDetail || emptyState}
+          </div>
+        ) : emptyState}
       </>
     );
   }
 
   const participation = analytics.rosterSize ? Math.round((analytics.reachedStudents / analytics.rosterSize) * 100) : 0;
+  const totalSeconds = teacherAccuracy
+    ? analytics.rows.reduce((sum, row) => sum + row.students.reduce(
+        (seconds, member) => seconds + (member.done ? (member.timeSpentSeconds ?? member.minutes * 60) : 0), 0
+      ), 0)
+    : 0;
+  const timeLabel = (seconds: number) =>
+    seconds < 60
+      ? t("results.seconds", { count: Math.round(seconds) })
+      : t("results.minutes", { count: Math.round(seconds / 60) });
+  const overallAccuracy = teacherAccuracy
+    ? answerAccuracy(visibleMatrix.rows.flatMap((row) => Object.values(row.cells)))
+    : null;
   const teacher = getUser(state, session.teacherId);
   const aggregateTeacherNames = [
     ...new Set(
@@ -543,65 +876,10 @@ export function ResultsWorkspace({
 
   return (
     <>
-      <PageHeader
-        eyebrow={oversight || student ? "Class performance" : "Class analytics"}
-        title={pageTitle}
-        description={pageDescription}
-        actions={pageActions}
-      />
-
+      {pageHeader}
       {resultsFilterBar}
-
-      <div className={`analytics-layout ${oversight ? "is-stacked" : ""}`}>
-        {!oversight && <aside className="analytics-session-nav">
-          <div className="analytics-session-filters">
-            <div className="search-box">
-              <Search size={15} />
-              <TextInput
-                value={sessionQuery}
-                onChange={(event) => setSessionQuery(event.target.value)}
-                placeholder={oversight ? t("results.searchAcademic") : student ? t("results.searchStudent") : t("results.searchTeacher")}
-                aria-label={t("results.searchAria")}
-              />
-            </div>
-            <Select
-              value={sessionTimeRange}
-              onChange={(event) => setSessionTimeRange(event.target.value as "all" | "today" | "7d" | "30d")}
-              aria-label={t("results.timeFilterAria")}
-            >
-              <option value="all">{t("results.timeAll")}</option>
-              <option value="today">{t("results.timeToday")}</option>
-              <option value="7d">{t("results.time7d")}</option>
-              <option value="30d">{t("results.time30d")}</option>
-            </Select>
-          </div>
-          <div className="analytics-session-list">
-            {visibleSessions.map((item) => {
-              const itemAnalytics = buildClassAnalytics(state, item);
-              const itemTeacher = getUser(state, item.teacherId);
-              return (
-                <button
-                  key={item.id}
-                  className={item.id === session.id ? "active" : ""}
-                  onClick={() => setSelectedSessionId(item.id)}
-                >
-                  <span className="nav-session-date">
-                    <span>{formatDateTime(item.startAt, state.ui.timeZone, state.ui.language)}</span>
-                    <span className="nav-session-room">· {item.roomLabel}</span>
-                  </span>
-                  <strong>{item.title}</strong>
-                  <small>
-                    {oversight && `${item.className}${itemTeacher ? ` · ${itemTeacher.name}` : ""} · `}
-                    {student && `${item.className} · `}
-                    {t("results.rosterCount", { count: itemAnalytics.rosterSize })}
-                    {!itemAnalytics.totalActions && ` · ${t("results.noRecord")}`}
-                  </small>
-                </button>
-              );
-            })}
-            {visibleSessions.length === 0 && <p className="analytics-session-empty">{t("results.noMatch")}</p>}
-          </div>
-        </aside>}
+      <div className={layoutClass}>
+        {sessionNav}
 
         <div className="analytics-detail">
           <Card className="analytics-session-head">
@@ -661,7 +939,7 @@ export function ResultsWorkspace({
 
           <section className="stat-grid stat-grid-4">
             <StatCard
-              label={t(allClassesSelected ? "results.schoolReachedLabel" : "results.reachedLabel")}
+              label={t(teacherAccuracy ? "results.teacherReachedLabel" : allClassesSelected ? "results.schoolReachedLabel" : "results.reachedLabel")}
               value={`${analytics.reachedStudents}/${analytics.rosterSize}`}
               detail={t("results.participation", { rate: participation })}
               icon={<UsersRound size={20} />}
@@ -669,6 +947,32 @@ export function ResultsWorkspace({
               progress={participation}
             />
 
+            {teacherAccuracy ? (
+              <>
+                <StatCard
+                  label={t("results.teacherCompletionLabel")}
+                  value={`${analytics.averageRate}%`}
+                  detail={t("results.averageRateDetail", { rows: analytics.rows.length, good: analytics.goodCount })}
+                  icon={<TrendingUp size={20} />}
+                  tone="orange"
+                  progress={analytics.averageRate}
+                />
+                <StatCard
+                  label={t("results.averageTimeLabel")}
+                  value={analytics.totalActions ? timeLabel(totalSeconds / analytics.totalActions) : "—"}
+                  detail={t("results.averageTimeDetail")}
+                  icon={<Timer size={20} />}
+                  tone="purple"
+                />
+                <StatCard
+                  label={t("results.teacherTotalStudyLabel")}
+                  value={analytics.totalActions ? timeLabel(totalSeconds) : "—"}
+                  detail={t("results.totalStudyDetail")}
+                  icon={<Clock3 size={20} />}
+                  tone="mint"
+                />
+              </>
+            ) : <>
             <PmNote block kind="口径" note="互动均分只统计有可判分题目的互动；先算每名学生均分，再按学生等权平均。">
               <StatCard
                 label={t(allClassesSelected ? "results.averageScoreLabelSchool" : isSessionAggregate ? "results.averageScoreLabelClass" : "results.averageScoreLabelSession")}
@@ -698,42 +1002,56 @@ export function ResultsWorkspace({
                 tone="orange"
               />
             </PmNote>
+            </>}
           </section>
 
 
           <div className="performance-body">
             <Card className="performance-matrix-card">
-              <div className="performance-matrix-head">
+              <div className={`performance-matrix-head${teacherAccuracy ? " has-accuracy-summary" : ""}`}>
                 <div>
                   <span className="eyebrow">Answer heatmap</span>
                   <h3>{t("results.heatmapPageTitle")}</h3>
                   <p className="muted-copy">
-                    {matrixScope === "school"
+                    {teacherAccuracy ? t("results.heatmapHintAccuracy") : matrixScope === "school"
                       ? t("results.heatmapHintSchool")
                       : matrixScope === "class"
                         ? t("results.heatmapHintClass")
                         : t("results.heatmapHintSession")}
                   </p>
                 </div>
-                {matrixScope !== "school" && (
+                {teacherAccuracy && (
+                  <span className="performance-accuracy-summary">
+                    {t("results.heatmapAccuracySummary", {
+                      students: analytics.rosterSize,
+                      answered: visibleMatrix.rows.filter((row) => row.answeredCount > 0).length,
+                      rate: overallAccuracy === null ? "—" : `${overallAccuracy}%`
+                    })}
+                  </span>
+                )}
+              {matrixScope !== "school" && (
                   <div className="performance-legend" aria-label={t("results.heatmapLegend")}>
-                    <span><i className="performance-cell tone-mint mini" />{t("results.heatmapLegendMastery")}</span>
-                    <span><i className="performance-cell tone-blue mini" />{t("results.heatmapLegendGood")}</span>
-                    <span><i className="performance-cell tone-orange mini" />{t("results.heatmapLegendMid")}</span>
-                    <span><i className="performance-cell tone-danger mini" />{t("results.heatmapLegendLow")}</span>
+                    <span><i className="performance-cell tone-mint mini" />{t(teacherAccuracy ? "results.accuracyLegendMastery" : "results.heatmapLegendMastery")}</span>
+                    <span><i className="performance-cell tone-blue mini" />{t(teacherAccuracy ? "results.accuracyLegendGood" : "results.heatmapLegendGood")}</span>
+                    <span><i className="performance-cell tone-orange mini" />{t(teacherAccuracy ? "results.accuracyLegendMid" : "results.heatmapLegendMid")}</span>
+                    <span><i className="performance-cell tone-danger mini" />{t(teacherAccuracy ? "results.accuracyLegendLow" : "results.heatmapLegendLow")}</span>
                   </div>
                 )}
               </div>
               <PerformanceHeatmap
                 matrix={visibleMatrix}
+                accuracy={teacherAccuracy}
                 t={t}
+                phaseLabel={phaseLabel}
                 rowLabel={(row) =>
                   matrixScope === "school"
                     ? classNameWithoutSchool(state, row.name)
                     : displayName(row.id, row.name)
                 }
                 columnSubLabel={(column) =>
-                  column.phase
+                  teacherAccuracy && column.questionCount !== undefined
+                    ? t("results.questionCount", { count: column.questionCount })
+                    : column.phase
                     ? phaseLabel(column.phase)
                     : column.sublabel
                       ? formatMonthDay(column.sublabel, state.ui.timeZone, state.ui.language)
@@ -934,7 +1252,7 @@ export function ResultsWorkspace({
               {drilldown.kind === "interaction" ? (
                 <>
                   <div><strong>{drilldown.doneCount}/{drilldown.total}</strong><small>{t("results.metricAnswered")}</small></div>
-                  <div><strong>{drilldown.averageScore ?? "--"}</strong><small>{t("results.metricAverageScore")}</small></div>
+                  {!teacherAccuracy && <div><strong>{drilldown.averageScore ?? "--"}</strong><small>{t("results.metricAverageScore")}</small></div>}
                   <div><strong>{drilldown.correctRate === null || drilldown.correctRate === undefined ? "--" : `${drilldown.correctRate}%`}</strong><small>{t("results.metricCorrectRate")}</small></div>
                   <div><strong>{drilldown.averageMinutes || "--"}</strong><small>{t("results.metricMinutes")}</small></div>
                 </>

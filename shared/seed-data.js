@@ -27,6 +27,12 @@
     const reviewStart = atTime(addDays(now, 4), 19, 0);
     const pastStart = atTime(addDays(now, -1), 20, 0);
     const pastEnd = new Date(pastStart.getTime() + 40 * 60 * 1000);
+    const eightBHistory = [
+      { id: "session-8b-history-time", lessonId: "lesson-time", title: "现在几点？", daysEarlier: 3 },
+      { id: "session-8b-history-friends", lessonId: "lesson-friends", title: "认识新朋友", daysEarlier: 6 },
+      { id: "session-8b-history-intro", lessonId: "lesson-greetings", title: "用中文介绍自己", daysEarlier: 9 },
+      { id: "session-8b-history-hello", lessonId: "lesson-greetings", title: "第一课：你好！", daysEarlier: 12 }
+    ];
     const seriesStarts = [3, 10, 17, 24].map((day) => atTime(addDays(now, day), 18, 30));
     const seriesIds = ["series-session-1", "series-session-2", "series-session-3", "series-session-4"];
     const foodSeriesLessonIds = ["lesson-food", "lesson-food-taste", "lesson-food-drinks", "lesson-food-pay"];
@@ -505,6 +511,26 @@
         roomLabel: "大班教室 B",
         source: "single"
       },
+      ...eightBHistory.map(({ id, lessonId, title, daysEarlier }) => {
+        const start = atTime(addDays(now, -5 - daysEarlier), 18, 30);
+        return {
+          id,
+          lessonId,
+          seriesId: null,
+          teacherId: "teacher-berenice",
+          title,
+          className: "印尼圣心学校8年级B班",
+          startAt: iso(start),
+          endAt: iso(new Date(start.getTime() + 40 * 60 * 1000)),
+          capacity: 24,
+          status: "published",
+          bookingCloseAt: iso(new Date(start.getTime() - 30 * 60 * 1000)),
+          cancelCloseAt: iso(new Date(start.getTime() - 2 * 60 * 60 * 1000)),
+          language: "zh-id",
+          roomLabel: "大班教室 B",
+          source: "single"
+        };
+      }),
       ...seriesStarts.map((start, index) => ({
         id: seriesIds[index],
         lessonId: foodSeriesLessonIds[index],
@@ -620,7 +646,18 @@
         source: "student",
         createdAt: iso(addDays(now, -10 + index)),
         enrollmentId: null
-      }))
+      })),
+      ...eightBHistory.flatMap(({ id, daysEarlier }) =>
+        schoolDemoStudentsB.map(([studentId], index) => ({
+          id: `booking-${id}-${index + 1}`,
+          sessionId: id,
+          studentId,
+          status: "booked",
+          source: "operator",
+          createdAt: iso(addDays(now, -7 - daysEarlier)),
+          enrollmentId: null
+        }))
+      )
     ];
 
     const classEnrollmentByKey = new Map();

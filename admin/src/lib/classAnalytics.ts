@@ -28,6 +28,7 @@ export interface ClassContentStudent {
   className: string;
   done: boolean;
   minutes: number;
+  timeSpentSeconds?: number;
   completedAt: string;
   /** 互动逐题结果；材料行没有题目，保持为空。 */
   questionResults?: Record<string, ClassQuestionResult>;
@@ -201,6 +202,7 @@ export function buildClassAnalytics(state: PlatformState, session: ClassSession)
         ...member,
         done,
         minutes: done ? minutes : 0,
+        timeSpentSeconds: real?.timeSpentSeconds,
         completedAt: real?.completedAt ?? (done ? new Date(new Date(session.endAt).getTime() + (index + 1) * 6 * 60_000).toISOString() : ""),
         questionResults,
         score,
@@ -367,6 +369,7 @@ export interface PerformanceColumn {
   sessionId?: string;
   /** 单课次矩阵里指向具体互动，点列头可以下钻。 */
   rowId?: string;
+  questionCount?: number;
   metric?: SchoolPerformanceMetric;
 }
 
@@ -497,8 +500,7 @@ function sortPerformanceRows(rows: PerformanceRow[]) {
   });
 }
 
-function buildSessionPerformanceMatrix(state: PlatformState, session: ClassSession): PerformanceMatrix {
-  const analytics = buildClassAnalytics(state, session);
+export function buildSessionPerformanceMatrix(analytics: ClassAnalytics, accuracy = false): PerformanceMatrix {
   const interactionRows = analytics.rows.filter(
     (row) => row.kind === "interaction" && (row.questions ?? []).some((question) => question.scorable)
   );
@@ -506,6 +508,7 @@ function buildSessionPerformanceMatrix(state: PlatformState, session: ClassSessi
     id: row.id,
     title: row.title,
     phase: row.phase,
+    questionCount: row.questions?.length,
     rowId: row.id
   }));
   const roster = rosterMembers(analytics);
@@ -516,11 +519,12 @@ function buildSessionPerformanceMatrix(state: PlatformState, session: ClassSessi
     interactionRows.forEach((row) => {
       const student = row.students.find((item) => item.studentId === studentId);
       const scored = student?.scoredCount ?? 0;
-      const score = scored > 0 && isScore(student?.score) ? student.score : null;
+      const correct = student?.correctCount ?? 0;
+      const score = scored > 0 ? accuracy ? Math.round(correct / scored * 100) : student?.score ?? null : null;
       cells[row.id] = {
         score,
         answered: scored,
-        correct: student?.correctCount ?? 0,
+        correct,
         done: Boolean(student?.done)
       };
       if (score !== null) scores.push(score);
@@ -532,13 +536,19 @@ function buildSessionPerformanceMatrix(state: PlatformState, session: ClassSessi
       avatar: member.avatar,
       level: member.level,
       className: member.className,
-      average: meanOf(scores),
+      average: accuracy ? answerAccuracy(Object.values(cells)) : meanOf(scores),
       answeredCount: scores.length,
       missingCount,
       cells
     };
   });
   return { scope: "session", columns, rows: sortPerformanceRows(rows) };
+}
+
+export function answerAccuracy(cells: PerformanceCell[]) {
+  const answered = cells.reduce((sum, cell) => sum + cell.answered, 0);
+  const correct = cells.reduce((sum, cell) => sum + cell.correct, 0);
+  return answered ? Math.round(correct / answered * 100) : null;
 }
 
 function buildClassPerformanceMatrix(state: PlatformState, sessions: ClassSession[]): PerformanceMatrix {
@@ -656,5 +666,5 @@ export function buildPerformanceMatrix(
   if (sessions.length === 0) return { scope, columns: [], rows: [] };
   if (scope === "school") return buildSchoolPerformanceMatrix(state, sessions);
   if (scope === "class") return buildClassPerformanceMatrix(state, sessions);
-  return buildSessionPerformanceMatrix(state, sessions[0]);
+  return buildSessionPerformanceMatrix(buildClassAnalytics(state, sessions[0]));
 }

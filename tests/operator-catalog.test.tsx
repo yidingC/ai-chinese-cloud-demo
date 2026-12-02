@@ -72,7 +72,7 @@ describe("operator course catalog", () => {
 
     const lessonDialog = await screen.findByRole("dialog", { name: "无法删除课节" });
     expect(within(lessonDialog).getByText(/正在被使用/)).toBeInTheDocument();
-    expect(lessonDialog.querySelector(".catalog-reference-grid")).toHaveTextContent("3 排课课次");
+    expect(lessonDialog.querySelector(".catalog-reference-grid")).toHaveTextContent("5 排课课次");
     expect(lessonDialog.querySelector(".catalog-reference-grid")).toHaveTextContent("6 互动内容");
     expect(lessonDialog.querySelector(".catalog-reference-grid")).toHaveTextContent("4 学习资料");
     expect(within(lessonDialog).queryByRole("button", { name: "确认删除" })).not.toBeInTheDocument();
@@ -83,7 +83,7 @@ describe("operator course catalog", () => {
     fireEvent.click(within(referencedCourseRow).getByLabelText("更多课程操作 问候与时间"));
     fireEvent.click(within(referencedCourseRow).getByRole("menuitem", { name: "删除课程" }));
     const courseDialog = await screen.findByRole("dialog", { name: "无法删除课程" });
-    expect(courseDialog.querySelector(".catalog-reference-grid")).toHaveTextContent("4 排课课次");
+    expect(courseDialog.querySelector(".catalog-reference-grid")).toHaveTextContent("7 排课课次");
     expect(courseDialog.querySelector(".catalog-reference-grid")).toHaveTextContent("7 互动内容");
     expect(courseDialog.querySelector(".catalog-reference-grid")).toHaveTextContent("7 学习资料");
     expect(within(courseDialog).queryByRole("button", { name: "确认删除" })).not.toBeInTheDocument();
